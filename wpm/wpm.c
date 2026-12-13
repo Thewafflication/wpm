@@ -239,7 +239,8 @@ static void print_usage_line(Command command) {
         break;
     case CMD_CONFIG:
         wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-                         "Usage: wpm config <set|get|unset> prerelease ...\n");
+                         "Usage: wpm config <set|get|unset> "
+                         "<prerelease|repository-limit> ...\n");
         break;
     case CMD_UPDATE:
         wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
@@ -510,6 +511,26 @@ static int invalid_action_shape(Command command, const char *detail) {
 }
 
 /* Options have already passed shape validation before this bounded parse. */
+static int command_bounded_value(const char *text, unsigned maximum,
+                                 unsigned *result) {
+    unsigned value = 0;
+    if (!text || !*text) {
+        return 0;
+    }
+    while (*text) {
+        unsigned digit = (unsigned char)*text++ - '0';
+        if (digit > 9 || value > (maximum - digit) / 10) {
+            return 0;
+        }
+        value = value * 10 + digit;
+    }
+    if (!value) {
+        return 0;
+    }
+    *result = value;
+    return 1;
+}
+
 static int command_bounded_option(int argc, char **argv, int command_index,
                                   const char *option, unsigned maximum,
                                   unsigned *result) {
@@ -519,21 +540,9 @@ static int command_bounded_option(int argc, char **argv, int command_index,
             continue;
         }
         const char *p = argv[++i];
-        unsigned value = 0;
-        if (seen++ || !*p) {
+        if (seen++ || !command_bounded_value(p, maximum, result)) {
             return 0;
         }
-        while (*p) {
-            unsigned digit = (unsigned char)*p++ - '0';
-            if (digit > 9 || value > (maximum - digit) / 10) {
-                return 0;
-            }
-            value = value * 10 + digit;
-        }
-        if (!value) {
-            return 0;
-        }
-        *result = value;
     }
     return 1;
 }
@@ -769,6 +778,7 @@ static int validate_command_actions(Command command, int argc, char **argv,
     if (command == CMD_CONFIG) {
         int has_package =
             command_has_option(argc, argv, command_index, "--package");
+        unsigned limit;
         if (count >= 2 && strcmp(operands[1], "prerelease") == 0) {
             if (strcmp(action, "get") == 0 && count == 2) {
                 return 1;
@@ -779,6 +789,17 @@ static int validate_command_actions(Command command, int argc, char **argv,
                 return 1;
             }
             if (strcmp(action, "unset") == 0 && count == 2 && has_package) {
+                return 1;
+            }
+        }
+        if (count >= 2 && strcmp(operands[1], "repository-limit") == 0 &&
+            !has_package) {
+            if ((strcmp(action, "get") == 0 || strcmp(action, "unset") == 0) &&
+                count == 2) {
+                return 1;
+            }
+            if (strcmp(action, "set") == 0 && count == 3 &&
+                command_bounded_value(operands[2], 4096, &limit)) {
                 return 1;
             }
         }
@@ -2085,17 +2106,19 @@ operation_dispatch:
                 package = argv[++i];
             }
         }
-        if (strcmp(setting, "prerelease") != 0) {
-            wpm_event_printf(
-                WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-                "Usage: wpm config <set|get|unset> prerelease ...\n");
+        if (strcmp(setting, "prerelease") != 0 &&
+            strcmp(setting, "repository-limit") != 0) {
+            wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
+                             "Usage: wpm config <set|get|unset> "
+                             "<prerelease|repository-limit> ...\n");
             return 1;
         }
-        if (strcmp(action, "get") == 0) {
+        if (strcmp(setting, "prerelease") == 0 && strcmp(action, "get") == 0) {
             if (!wpm_config_prerelease_get(package)) {
                 return 1;
             }
-        } else if (strcmp(action, "set") == 0 && command_index + 3 < argc) {
+        } else if (strcmp(setting, "prerelease") == 0 &&
+                   strcmp(action, "set") == 0 && command_index + 3 < argc) {
             const char *value = argv[command_index + 3];
             if (_stricmp(value, "true") && _stricmp(value, "false")) {
                 wpm_event_printf(
@@ -2107,14 +2130,32 @@ operation_dispatch:
                                            _stricmp(value, "true") == 0)) {
                 return 1;
             }
-        } else if (strcmp(action, "unset") == 0 && package) {
+        } else if (strcmp(setting, "prerelease") == 0 &&
+                   strcmp(action, "unset") == 0 && package) {
             if (!wpm_config_prerelease_unset(package)) {
                 return 1;
             }
+        } else if (strcmp(setting, "repository-limit") == 0 &&
+                   strcmp(action, "get") == 0) {
+            if (!wpm_config_repository_limit_get()) {
+                return 1;
+            }
+        } else if (strcmp(setting, "repository-limit") == 0 &&
+                   strcmp(action, "set") == 0 && command_index + 3 < argc) {
+            unsigned limit;
+            if (!command_bounded_value(argv[command_index + 3], 4096, &limit) ||
+                !wpm_config_repository_limit_set(limit)) {
+                return 1;
+            }
+        } else if (strcmp(setting, "repository-limit") == 0 &&
+                   strcmp(action, "unset") == 0) {
+            if (!wpm_config_repository_limit_unset()) {
+                return 1;
+            }
         } else {
-            wpm_event_printf(
-                WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-                "Usage: wpm config <set|get|unset> prerelease ...\n");
+            wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
+                             "Usage: wpm config <set|get|unset> "
+                             "<prerelease|repository-limit> ...\n");
             return 1;
         }
         break;
@@ -2402,8 +2443,10 @@ void print_usage(Command c) {
             print_usage_line(c);
             wpm_event_printf(
                 WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-                "\nConfigure prerelease package selection.\n\nExample:\n  "
-                "wpm config set prerelease true --package my-package\n");
+                "\nConfigure prerelease selection or the repository package "
+                "limit.\n\nExamples:\n  wpm config set prerelease true "
+                "--package my-package\n  wpm config set repository-limit "
+                "512\n");
             return;
         case CMD_UPDATE:
             print_usage_line(c);
@@ -2493,10 +2536,11 @@ void print_usage(Command c) {
                      "      Manage trusted package signing keys\n\n");
 
     wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-                     "  config <set|get|unset> prerelease ...\n");
+                     "  config <set|get|unset> "
+                     "<prerelease|repository-limit> ...\n");
     wpm_event_printf(
         WPM_EVENT_INFO, "wpm.info", "wpm", "command",
-        "      Configure stable or prerelease package selection\n\n");
+        "      Configure package selection or repository catalog capacity\n\n");
 
     wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
                      "  update\n");
@@ -2603,6 +2647,8 @@ void print_usage(Command c) {
                      "  wpm trust add .\\maintainer.public\n");
     wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
                      "  wpm config set prerelease true --package my-package\n");
+    wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
+                     "  wpm config set repository-limit 512\n");
     wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",
                      "  wpm update\n");
     wpm_event_printf(WPM_EVENT_INFO, "wpm.info", "wpm", "command",

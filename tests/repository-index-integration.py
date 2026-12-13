@@ -67,6 +67,11 @@ with tempfile.TemporaryDirectory(prefix="wpm-repository-index-") as directory:
     private, public = root / "private", root / "public"
     run("keygen", private, public)
     run("trust", "add", public)
+    assert "repository-limit=288 (default)" in run(
+        "config", "get", "repository-limit"
+    )
+    for value in ("0", "4097", "-1", "12x"):
+        run("config", "set", "repository-limit", value, succeeds=False)
     source = root / "source"
     meta = source / ".wpm"
     meta.mkdir(parents=True)
@@ -168,6 +173,27 @@ with tempfile.TemporaryDirectory(prefix="wpm-repository-index-") as directory:
         )
     run("repo", "index", repository, "--allow-unsigned", succeeds=False)
     assert index.read_bytes() == rebuilt
+    run("config", "set", "repository-limit", "289")
+    run("repo", "index", repository, "--allow-unsigned")
+    assert len(json.loads(index.read_text())["packages"]) == 289
+    run("config", "unset", "repository-limit")
+    assert "repository-limit=288 (default)" in run(
+        "config", "get", "repository-limit"
+    )
+    limit_file = data / "config" / "repository-limit.txt"
+    limit_file.write_text("0\n")
+    output = run(
+        "repo",
+        "index",
+        repository,
+        "--allow-unsigned",
+        "--dry-run",
+        succeeds=False,
+        readonly=True,
+    )
+    assert "repository package limit" in output
+    run("config", "unset", "repository-limit")
+    index.write_bytes(rebuilt)
     for archive in packages.iterdir():
         archive.unlink()
     packages.rmdir()

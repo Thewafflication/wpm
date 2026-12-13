@@ -27,7 +27,8 @@
 
 #define PATH_SIZE 4096
 #define MAX_REPOSITORIES 32
-#define MAX_PACKAGES 288
+#define MAX_PACKAGES 4096
+#define DEFAULT_PACKAGE_LIMIT 288
 #define MAX_INSTALLED 256
 /* WPM-only catalogs link previous releases, not independent package roots. */
 #define REPO_LINKS_NONE 0
@@ -138,6 +139,110 @@ static int config_path(char *path, size_t size) {
     char root[PATH_SIZE];
     return wpm_get_data_root(root, sizeof(root)) &&
            join_path(path, size, root, "config\\repositories.txt");
+}
+static int package_limit_path(char *path, size_t size) {
+    char root[PATH_SIZE];
+    return wpm_get_data_root(root, sizeof(root)) &&
+           join_path(path, size, root, "config\\repository-limit.txt");
+}
+static int repository_package_limit(unsigned *limit, int *configured) {
+    char path[PATH_SIZE], line[32];
+    FILE *input;
+    DWORD attributes;
+    unsigned long value;
+    char *end;
+    int character;
+    *limit = DEFAULT_PACKAGE_LIMIT;
+    if (configured) {
+        *configured = 0;
+    }
+    if (!package_limit_path(path, sizeof(path))) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit path is invalid.\n");
+        return 0;
+    }
+    attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            return 1;
+        }
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit configuration could "
+                         "not be read.\n");
+        return 0;
+    }
+    if (attributes &
+        (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit configuration must "
+                         "be a regular file.\n");
+        return 0;
+    }
+    input = wpm_fopen(path, "r");
+    if (!input) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit configuration could "
+                         "not be opened.\n");
+        return 0;
+    }
+    if (!fgets(line, sizeof(line), input) ||
+        (!strchr(line, '\n') && !feof(input))) {
+        fclose(input);
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit must be a decimal "
+                         "integer from 1 to %d.\n",
+                         MAX_PACKAGES);
+        return 0;
+    }
+    line[strcspn(line, "\r\n")] = 0;
+    if (!line[0] || strspn(line, "0123456789") != strlen(line)) {
+        fclose(input);
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit must be a decimal "
+                         "integer from 1 to %d.\n",
+                         MAX_PACKAGES);
+        return 0;
+    }
+    value = strtoul(line, &end, 10);
+    while ((character = fgetc(input)) != EOF) {
+        if (!isspace((unsigned char)character)) {
+            fclose(input);
+            wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                             "repository", "config",
+                             "Error: repository package limit must contain "
+                             "one decimal integer.\n");
+            return 0;
+        }
+    }
+    if (ferror(input)) {
+        fclose(input);
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit configuration could "
+                         "not be read completely.\n");
+        return 0;
+    }
+    fclose(input);
+    if (*end || value < 1 || value > MAX_PACKAGES) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.config.invalid",
+                         "repository", "config",
+                         "Error: repository package limit must be from 1 to "
+                         "%d.\n",
+                         MAX_PACKAGES);
+        return 0;
+    }
+    *limit = (unsigned)value;
+    if (configured) {
+        *configured = 1;
+    }
+    return 1;
 }
 static int cache_path(const char *url, char *path, size_t size) {
     unsigned long hash = 2166136261u;
@@ -1604,7 +1709,7 @@ static int append_repository_link_mode(repository *repositories, int *count,
 static int parse_index(const char *path, repository *repo,
                        package_entry *packages, int *count,
                        repository *repositories, int *repository_count,
-                       int links) {
+                       int links, unsigned package_limit) {
     FILE *f = wpm_fopen(path, "rb");
     long size;
     char *text;
@@ -1715,7 +1820,7 @@ static int parse_index(const char *path, repository *repo,
             } else {
                 has_other = 1;
             }
-            if (*count < MAX_PACKAGES) {
+            if ((unsigned)*count < package_limit) {
                 package_entry *e = &packages[(*count)++];
                 strcpy_s(e->name, sizeof(e->name), name);
                 strcpy_s(e->version, sizeof(e->version), version);
@@ -1737,9 +1842,9 @@ static int parse_index(const char *path, repository *repo,
     if (!complete) {
         wpm_event_printf(
             WPM_EVENT_WARNING, "repository.warning", "repository", "command",
-            "Warning: repository package capacity (%d) was reached while "
+            "Warning: repository package capacity (%u) was reached while "
             "reading %s; later entries or repositories may be unavailable.\n",
-            MAX_PACKAGES, repo->url);
+            package_limit, repo->url);
     }
     /* Previous WPM releases are needed only for exact WPM selectors. */
     int expand = links == REPO_LINKS_HISTORY ||
@@ -2399,7 +2504,7 @@ static int query_catalog_document(const char *path, HANDLE *catalog,
 
 static int author_read_catalog(const char *root, HANDLE *catalog, char **text,
                                package_entry *entries, int *count,
-                               const char **array_end) {
+                               const char **array_end, unsigned package_limit) {
     char path[PATH_SIZE];
     DWORD attributes = GetFileAttributesA(root);
     const char *p;
@@ -2416,7 +2521,7 @@ static int author_read_catalog(const char *root, HANDLE *catalog, char **text,
         return 0;
     }
     while (*(p = wpm_json_space(p)) != ']') {
-        if (*count == MAX_PACKAGES ||
+        if ((unsigned)*count == package_limit ||
             !author_entry(&p, &entries[*count], NULL)) {
             return 0;
         }
@@ -2566,10 +2671,11 @@ int wpm_repo_sign(const char *directory, const char *private_key,
     char candidate[PATH_SIZE], lock_path[PATH_SIZE], id[65], document[1024];
     char *text = NULL;
     const char *array_end, *phase = "resolve repository and explicit key pair";
-    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    package_entry *entries = NULL;
     HANDLE catalog = INVALID_HANDLE_VALUE, output = INVALID_HANDLE_VALUE;
     HANDLE lock = INVALID_HANDLE_VALUE, old = INVALID_HANDLE_VALUE;
     DWORD attributes, size, written;
+    unsigned package_limit;
     int count = 0, owned = 0, success = 0;
     size_t root_length;
     if (dry_run) {
@@ -2578,6 +2684,10 @@ int wpm_repo_sign(const char *directory, const char *private_key,
                                        "sign repository index")) {
         goto done;
     }
+    if (!repository_package_limit(&package_limit, NULL)) {
+        goto done;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (!entries || !directory || !private_key || !public_key ||
         is_web_repository(directory) ||
         !repository_normalize(directory, root, sizeof(root), 1) ||
@@ -2618,8 +2728,8 @@ int wpm_repo_sign(const char *directory, const char *private_key,
         }
     }
     phase = "validate unchanged catalog and package archives";
-    if (!author_read_catalog(root, &catalog, &text, entries, &count,
-                             &array_end) ||
+    if (!author_read_catalog(root, &catalog, &text, entries, &count, &array_end,
+                             package_limit) ||
         !author_verify_entries(root, entries, count, allow_unsigned)) {
         goto done;
     }
@@ -2724,14 +2834,19 @@ int wpm_repo_verify_index(const char *directory, int allow_unsigned,
                           const char *public_key) {
     char root[PATH_SIZE], *text = NULL;
     const char *array_end, *phase = "read and validate catalog";
-    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    package_entry *entries = NULL;
     HANDLE catalog = INVALID_HANDLE_VALUE;
+    unsigned package_limit;
     int count = 0, success = 0;
     wpm_set_readonly(1);
+    if (!repository_package_limit(&package_limit, NULL)) {
+        goto done;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (!entries || is_web_repository(directory) ||
         !repository_normalize(directory, root, sizeof(root), 1) ||
-        !author_read_catalog(root, &catalog, &text, entries, &count,
-                             &array_end)) {
+        !author_read_catalog(root, &catalog, &text, entries, &count, &array_end,
+                             package_limit)) {
         goto done;
     }
     if (public_key) {
@@ -2867,17 +2982,22 @@ int wpm_repo_index(const char *directory, int allow_unsigned, int dry_run) {
     char target[PATH_SIZE], candidate[PATH_SIZE], lock_path[PATH_SIZE];
     char *text = NULL, *updated = NULL;
     const char *array_end, *array_start, *phase = "validate repository layout";
-    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    package_entry *entries = NULL;
     HANDLE inputs[MAX_PACKAGES], catalog = INVALID_HANDLE_VALUE;
     HANDLE search = INVALID_HANDLE_VALUE, lock = INVALID_HANDLE_VALUE;
     HANDLE output = INVALID_HANDLE_VALUE;
     WIN32_FIND_DATAA found;
     DWORD attributes, written;
+    unsigned package_limit = DEFAULT_PACKAGE_LIMIT;
     int old_count = 0, count = 0, owned = 0, success = 0;
     size_t used = 0, prefix, suffix, capacity = 4 * 1024 * 1024 + 1;
     for (int i = 0; i < MAX_PACKAGES; i++) {
         inputs[i] = INVALID_HANDLE_VALUE;
     }
+    if (!repository_package_limit(&package_limit, NULL)) {
+        goto done;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (dry_run) {
         wpm_set_readonly(1);
     } else if (!wpm_require_capability(WPM_CAP_WRITE,
@@ -2915,7 +3035,7 @@ int wpm_repo_index(const char *directory, int allow_unsigned, int dry_run) {
     }
     phase = "read existing supported catalog";
     if (!author_read_catalog(root, &catalog, &text, entries, &old_count,
-                             &array_end) ||
+                             &array_end, package_limit) ||
         GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
         goto done;
     }
@@ -2930,7 +3050,7 @@ int wpm_repo_index(const char *directory, int allow_unsigned, int dry_run) {
             wpm_package_info info;
             char signer[65];
             package_entry *entry;
-            if (count == MAX_PACKAGES ||
+            if ((unsigned)count == package_limit ||
                 (found.dwFileAttributes &
                  (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
                 strspn(found.cFileName,
@@ -3087,12 +3207,13 @@ int wpm_repo_add_package(const char *directory, const char *source,
     char optional_json[WPM_METADATA_JSON_SIZE];
     char *text = NULL, *updated = NULL;
     const char *array_end, *phase = "validate source and repository layout";
-    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    package_entry *entries = NULL;
     wpm_package_info info;
     HANDLE catalog = INVALID_HANDLE_VALUE, input = INVALID_HANDLE_VALUE;
     HANDLE lock = INVALID_HANDLE_VALUE, output = INVALID_HANDLE_VALUE;
     HANDLE published = INVALID_HANDLE_VALUE;
     DWORD attributes, written, source_length;
+    unsigned package_limit;
     int count = 0, success = 0, candidate_owned = 0, artifact_owned = 0;
     size_t prefix, entry_size, text_size;
     if (dry_run) {
@@ -3101,6 +3222,10 @@ int wpm_repo_add_package(const char *directory, const char *source,
                                        "add repository package")) {
         goto done;
     }
+    if (!repository_package_limit(&package_limit, NULL)) {
+        goto done;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     source_length =
         GetFullPathNameA(source, sizeof(archive_path), archive_path, NULL);
     if (!entries || is_web_repository(directory) ||
@@ -3133,9 +3258,9 @@ int wpm_repo_add_package(const char *directory, const char *source,
         }
     }
     phase = "validate existing catalog and archives";
-    if (!author_read_catalog(root, &catalog, &text, entries, &count,
-                             &array_end) ||
-        count == MAX_PACKAGES ||
+    if (!author_read_catalog(root, &catalog, &text, entries, &count, &array_end,
+                             package_limit) ||
+        (unsigned)count == package_limit ||
         !author_verify_entries(root, entries, count, allow_unsigned)) {
         goto done;
     }
@@ -3439,10 +3564,121 @@ int wpm_config_prerelease_unset(const char *package_name) {
                      package_name);
     return 1;
 }
+int wpm_config_repository_limit_set(unsigned limit) {
+    char path[PATH_SIZE], temporary[PATH_SIZE];
+    FILE *output;
+    int failed, temporary_length;
+    if (!limit || limit > MAX_PACKAGES) {
+        wpm_event_printf(
+            WPM_EVENT_ERROR, "repository.error", "repository", "command",
+            "Error: repository limit must be from 1 to %d.\n", MAX_PACKAGES);
+        return 0;
+    }
+    if (!wpm_require_capability(WPM_CAP_WRITE, "set_repository_limit")) {
+        return 0;
+    }
+    if (!package_limit_path(path, sizeof(path)) ||
+        (temporary_length =
+             snprintf(temporary, sizeof(temporary), "%s.tmp", path)) < 0 ||
+        (size_t)temporary_length >= sizeof(temporary)) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: could not prepare repository limit "
+                         "configuration.\n");
+        return 0;
+    }
+    output = wpm_fopen(temporary, "w");
+    if (!output) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: could not open repository limit "
+                         "configuration for writing.\n");
+        return 0;
+    }
+    failed = fprintf(output, "%u\n", limit) < 0;
+    if (fclose(output)) {
+        failed = 1;
+    }
+    if (failed ||
+        !MoveFileExA(temporary, path,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(temporary);
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: could not save repository limit "
+                         "configuration.\n");
+        return 0;
+    }
+    wpm_event_printf(WPM_EVENT_INFO, "repository.info", "repository", "command",
+                     "Repository package limit set to %u.\n", limit);
+    wpm_event_printf(WPM_EVENT_RESULT, "repository.result", "repository",
+                     "command", "Result: repository limit configured %u\n",
+                     limit);
+    return 1;
+}
+int wpm_config_repository_limit_get(void) {
+    unsigned limit;
+    int configured;
+    if (!repository_package_limit(&limit, &configured)) {
+        return 0;
+    }
+    wpm_event_printf(WPM_EVENT_INFO, "repository.info", "repository", "command",
+                     "repository-limit=%u (%s)\n", limit,
+                     configured ? "configured" : "default");
+    return 1;
+}
+int wpm_config_repository_limit_unset(void) {
+    char path[PATH_SIZE];
+    DWORD attributes;
+    if (!wpm_require_capability(WPM_CAP_WRITE, "unset_repository_limit")) {
+        return 0;
+    }
+    if (!package_limit_path(path, sizeof(path))) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: could not locate repository limit "
+                         "configuration.\n");
+        return 0;
+    }
+    attributes = GetFileAttributesA(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+            attributes = INVALID_FILE_ATTRIBUTES;
+        } else {
+            wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                             "command",
+                             "Error: could not inspect repository limit "
+                             "configuration.\n");
+            return 0;
+        }
+    } else if (attributes &
+               (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: repository limit configuration is not a "
+                         "regular file.\n");
+        return 0;
+    }
+    if (attributes != INVALID_FILE_ATTRIBUTES && !DeleteFileA(path)) {
+        wpm_event_printf(WPM_EVENT_ERROR, "repository.error", "repository",
+                         "command",
+                         "Error: could not remove repository limit "
+                         "configuration.\n");
+        return 0;
+    }
+    wpm_event_printf(WPM_EVENT_INFO, "repository.info", "repository", "command",
+                     "Repository package limit reset to %d.\n",
+                     DEFAULT_PACKAGE_LIMIT);
+    wpm_event_printf(WPM_EVENT_RESULT, "repository.result", "repository",
+                     "command", "Result: repository limit reset to default\n");
+    return 1;
+}
 
 static int load_entries(repository *repositories, int *repository_count,
                         package_entry *entries, int *entry_count, int offline,
-                        int force_refresh, int links, int require_fresh) {
+                        int force_refresh, int links, int require_fresh,
+                        unsigned package_limit) {
     char cached[PATH_SIZE];
     int usable = 0, updated = 0, cached_count = 0, unavailable = 0;
     *entry_count = 0;
@@ -3515,7 +3751,8 @@ static int load_entries(repository *repositories, int *repository_count,
             if (available &&
                 GetFileAttributesA(cached) != INVALID_FILE_ATTRIBUTES &&
                 parse_index(cached, &repositories[i], entries, entry_count,
-                            repositories, repository_count, links)) {
+                            repositories, repository_count, links,
+                            package_limit)) {
                 usable = 1;
             } else if (!is_web_repository(repositories[i].url)) {
                 wpm_event_printf(
@@ -3544,7 +3781,8 @@ static int load_entries(repository *repositories, int *repository_count,
         if (refreshed &&
             cache_path(repositories[i].url, cached, sizeof(cached))) {
             if (parse_index(cached, &repositories[i], entries, entry_count,
-                            repositories, repository_count, links)) {
+                            repositories, repository_count, links,
+                            package_limit)) {
                 usable = 1;
                 if (refreshed == 2) {
                     updated++;
@@ -3640,7 +3878,8 @@ static int query_available_records(const char *name, const char *arch,
         package_entry identity;
         wpm_optional_metadata optional;
     } catalog_record;
-    catalog_record *records = calloc(MAX_PACKAGES, sizeof(*records));
+    catalog_record *records = NULL;
+    unsigned package_limit;
     int parents[MAX_REPOSITORIES] = {0}, stale[MAX_REPOSITORIES] = {0};
     char path[PATH_SIZE], source[PATH_SIZE];
     int root_count = 0, configured = 0, count = 0, issues = 0, limited = 0;
@@ -3654,6 +3893,10 @@ static int query_available_records(const char *name, const char *arch,
     }
     wpm_set_readonly(1);
     repository_verbose = 0;
+    if (!repository_package_limit(&package_limit, NULL)) {
+        goto done;
+    }
+    records = calloc(package_limit, sizeof(*records));
     if (ordinal > MAX_REPOSITORIES || !roots || !records ||
         !load_repositories(roots, &root_count, &issues, 0)) {
         goto done;
@@ -3687,7 +3930,7 @@ static int query_available_records(const char *name, const char *arch,
             catalog_record item;
             package_entry *record = &item.identity;
             const char *start = p;
-            if (count == MAX_PACKAGES) {
+            if ((unsigned)count == package_limit) {
                 limited = 1;
                 break;
             }
@@ -4346,12 +4589,13 @@ typedef struct {
 
 typedef struct {
     repository repositories[MAX_REPOSITORIES];
-    package_entry entries[MAX_PACKAGES];
+    package_entry *entries;
     installed_entry installed[MAX_INSTALLED];
     dependency_node nodes[DEPENDENCY_LIMIT];
     int order[DEPENDENCY_LIMIT], count, ordered, loaded, entry_count,
         installed_count;
     int offline, allow_unsigned;
+    unsigned package_limit;
     const char *arch;
 } dependency_graph;
 
@@ -4409,7 +4653,7 @@ static int dependency_resolve(dependency_graph *graph,
     if (!graph->loaded) {
         if (!load_entries(graph->repositories, &repositories, graph->entries,
                           &graph->entry_count, graph->offline, 0,
-                          REPO_LINKS_GENERAL, 0)) {
+                          REPO_LINKS_GENERAL, 0, graph->package_limit)) {
             if (!repo) {
                 return 0;
             }
@@ -4469,7 +4713,7 @@ retry_selection:
             if (!wpm_repo_add(repo, 0, 0) ||
                 !load_entries(graph->repositories, &repositories,
                               graph->entries, &graph->entry_count, 0, 1,
-                              REPO_LINKS_GENERAL, 0)) {
+                              REPO_LINKS_GENERAL, 0, graph->package_limit)) {
                 return dependency_error(name,
                                         "suggested repository refresh failed");
             }
@@ -4551,6 +4795,16 @@ static int install_dependency_graph(const char *archive,
     if (!graph) {
         return dependency_error(archive, "could not allocate graph");
     }
+    if (!repository_package_limit(&graph->package_limit, NULL)) {
+        free(graph);
+        return 0;
+    }
+    graph->entries = calloc(graph->package_limit, sizeof(*graph->entries));
+    if (!graph->entries) {
+        free(graph);
+        return dependency_error(archive,
+                                "could not allocate repository catalog");
+    }
     graph->count = 1;
     graph->nodes[0].entry = root_entry;
     graph->offline = offline;
@@ -4622,6 +4876,7 @@ cleanup:
             CloseHandle(graph->nodes[i].input);
         }
     }
+    free(graph->entries);
     free(graph);
     return result;
 }
@@ -4642,6 +4897,7 @@ int wpm_repo_install(const char *package_name, const char *arch,
                      const char *version, int offline, int allow_unsigned) {
     repository repositories[MAX_REPOSITORIES];
     package_entry *entries, *selected;
+    unsigned package_limit;
     int rc, ec, result;
     char package[PATH_SIZE], selected_source_path[PATH_SIZE];
     semver parsed;
@@ -4661,14 +4917,18 @@ int wpm_repo_install(const char *package_name, const char *arch,
     int links = !_stricmp(package_name, "wpm")
                     ? (version ? REPO_LINKS_HISTORY : REPO_LINKS_NONE)
                     : REPO_LINKS_GENERAL;
-    entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    if (!repository_package_limit(&package_limit, NULL)) {
+        return 0;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (!entries) {
         wpm_event_printf(
             WPM_EVENT_ERROR, "repository.error", "repository", "command",
             "Error: could not allocate package catalog entries.\n");
         return 0;
     }
-    if (!load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0)) {
+    if (!load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0,
+                      package_limit)) {
         free(entries);
         return 0;
     }
@@ -4868,9 +5128,14 @@ static int count_upgrade_candidates(installed_entry *installed,
 
 static int report_available_updates(int offline) {
     repository repositories[MAX_REPOSITORIES];
-    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    package_entry *entries;
+    unsigned package_limit;
     installed_entry installed[MAX_INSTALLED];
     int rc, ec, ic, count;
+    if (!repository_package_limit(&package_limit, NULL)) {
+        return 0;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (!entries) {
         wpm_event_printf(
             WPM_EVENT_ERROR, "repository.error", "repository", "command",
@@ -4879,7 +5144,7 @@ static int report_available_updates(int offline) {
     }
     if (!load_installed(installed, &ic) ||
         !load_entries(repositories, &rc, entries, &ec, offline, 1,
-                      REPO_LINKS_GENERAL, 1)) {
+                      REPO_LINKS_GENERAL, 1, package_limit)) {
         free(entries);
         return 0;
     }
@@ -4907,6 +5172,7 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
                      int allow_unsigned, int assume_yes) {
     repository repositories[MAX_REPOSITORIES];
     package_entry *entries;
+    unsigned package_limit;
     installed_entry installed[MAX_INSTALLED];
     int rc, ec, ic, failures = 0, processed = 0, progress_current = 0,
                     progress_total;
@@ -4924,7 +5190,10 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
             ? REPO_LINKS_HISTORY
         : only_wpm ? REPO_LINKS_NONE
                    : REPO_LINKS_GENERAL;
-    entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    if (!repository_package_limit(&package_limit, NULL)) {
+        return 0;
+    }
+    entries = calloc(package_limit, sizeof(*entries));
     if (!entries) {
         wpm_event_printf(
             WPM_EVENT_ERROR, "repository.error", "repository", "command",
@@ -4932,7 +5201,8 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
         return 0;
     }
     if (!load_installed(installed, &ic) ||
-        !load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0)) {
+        !load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0,
+                      package_limit)) {
         free(entries);
         return 0;
     }

@@ -497,6 +497,16 @@ wpm config get prerelease --package example
 wpm config unset prerelease --package example
 ```
 
+Repository catalog entries are limited to 288 by default. Set an installation's
+limit to any value from 1 to 4096, inspect it, or restore the default. The
+setting is stored in `config/repository-limit.txt` under the WPM data root.
+
+```text
+wpm config get repository-limit
+wpm config set repository-limit 512
+wpm config unset repository-limit
+```
+
 ## Package layout
 
 The `wpm init` command creates the following files inside the package's `.wpm`

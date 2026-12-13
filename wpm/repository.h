@@ -93,5 +93,11 @@ int wpm_config_prerelease_set(const char *package_name, int enabled);
 int wpm_config_prerelease_get(const char *package_name);
 /** Remove a package-specific prerelease policy override. */
 int wpm_config_prerelease_unset(const char *package_name);
+/** Set the maximum package entries read from repository catalogs. */
+int wpm_config_repository_limit_set(unsigned limit);
+/** Print the configured repository catalog entry limit. */
+int wpm_config_repository_limit_get(void);
+/** Restore the default repository catalog entry limit. */
+int wpm_config_repository_limit_unset(void);
 
 #endif

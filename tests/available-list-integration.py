@@ -92,6 +92,15 @@ with tempfile.TemporaryDirectory(prefix="wpm-available-list-") as directory:
         assert not (root / "external-logs").exists()
         return result.stdout
 
+    def mutate_config(*arguments):
+        log_file = env.pop("WPM_LOG_FILE")
+        log_dir = env.pop("WPM_LOG_DIR")
+        try:
+            return run(*arguments, readonly=False)
+        finally:
+            env["WPM_LOG_FILE"] = log_file
+            env["WPM_LOG_DIR"] = log_dir
+
     def machine(*arguments, succeeds=True):
         text = run(*arguments, "--json", succeeds=succeeds)
         assert "\x1b" not in text and text.endswith("\n"), text
@@ -374,6 +383,10 @@ with tempfile.TemporaryDirectory(prefix="wpm-available-list-") as directory:
         )
         text = run("list", "--available", succeeds=False)
         assert "288 matching catalog records" in text and "limited: yes" in text
+        mutate_config("config", "set", "repository-limit", "300")
+        text = run("list", "--available")
+        assert "293 matching catalog records" in text and "limited: no" in text
+        mutate_config("config", "unset", "repository-limit")
         source_index.write_text(json.dumps(base))
         run("list", "--available")
     finally:
