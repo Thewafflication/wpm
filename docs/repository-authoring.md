@@ -46,7 +46,7 @@ reads use the caller's Windows access.
 The catalog must have one schema-1 version and packages array. Every entry
 needs a nonempty name, semantic version, supported architecture, and contained
 relative archive path. Duplicate required fields or package identities, more
-than 96 entries, missing files, and reparse-point layouts fail verification.
+than 288 entries, missing files, and reparse-point layouts fail verification.
 Unknown JSON extension values remain supported. Archive metadata must match
 the catalog identity; archive paths, CRCs, indexed content hashes, completeness,
 and existing signature trust are checked using the read-only validator.
@@ -75,7 +75,7 @@ appends a validated package to an initialized filesystem repository. Existing
 catalog entries and the new archive must pass the same identity, integrity,
 and existing-trust checks as `repo verify`. No package scripts run. Duplicate
 name/architecture/version identities are refused; publication does not replace
-an existing version. The 96-entry catalog and 4 MiB index bounds still apply.
+an existing version. The 288-entry catalog and 4 MiB index bounds still apply.
 
 Published archives use `packages/<BLAKE2b-256-of-archive>.zip` paths. These ASCII
 content-addressed names avoid transport ambiguity for names containing spaces
@@ -214,7 +214,7 @@ Leaf filenames must contain only ASCII letters/digits and `._+-`, giving relativ
 `packages/<leaf>` locators that do not require a new 1.x URL/path encoding rule.
 Use `repo add-package` to publish an archive under an opaque safe filename when
 its original leaf is not portable. Directories/reparse entries, invalid metadata,
-conflicting identities, unreadable files, or more than 96 selected archives fail
+conflicting identities, unreadable files, or more than 288 selected archives fail
 without replacing the old catalog. Nested directories, root-level archives,
 non-ZIP files, and broader unindexed-file findings are outside this rebuild set.
 
@@ -244,7 +244,7 @@ configuration, and version-1 formats remain unchanged.
 The fixture covers signed archives with semantic ordering, preserved linked and
 extension bytes, dry-run with absent data/log roots, unchanged repeated output,
 duplicates/bad/unportable leaves, candidate/lock conflicts, locked input/target,
-96/97 archive bounds, explicit unsigned policy, an NTFS package-directory junction,
+288/289 archive bounds, explicit unsigned policy, an NTFS package-directory junction,
 invalid CLI shapes, and snapshots without scripts. I-09 remains partial for
 full confirmation, complete finding collection, integrated sign/index transactions,
 consumer pin/cache policy, copy/media, and physical environment evidence.

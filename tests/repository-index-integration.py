@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="wpm-repository-index-") as directory:
     held_packages = root / "held-packages"
     packages.rename(held_packages)
     packages.mkdir()
-    for number in range(96):
+    for number in range(288):
         with zipfile.ZipFile(
             packages / f"fixture-{number:03d}.zip", "w"
         ) as package:
@@ -162,9 +162,9 @@ with tempfile.TemporaryDirectory(prefix="wpm-repository-index-") as directory:
         "--dry-run",
         readonly=True,
     )
-    with zipfile.ZipFile(packages / "fixture-096.zip", "w") as package:
+    with zipfile.ZipFile(packages / "fixture-288.zip", "w") as package:
         package.writestr(
-            ".wpm/package.txt", "name=capacity-096\nversion=1.0.0\narch=any\n"
+            ".wpm/package.txt", "name=capacity-288\nversion=1.0.0\narch=any\n"
         )
     run("repo", "index", repository, "--allow-unsigned", succeeds=False)
     assert index.read_bytes() == rebuilt

@@ -29,7 +29,7 @@ Package signatures and trust decisions remain independent of repository links.
 
 Linked roots inherit the parent priority and are appended after configured roots.
 Roots are deduplicated, including cycles, before access. The graph is bounded by
-32 total roots and 96 package entries; capacity exhaustion emits a warning.
+32 total roots and 288 package entries; capacity exhaustion emits a warning.
 A missing linked index leaves readable roots available. WPM-only catalogs use
 links as previous-release history: install/upgrade follows that history only
 when selecting an explicit WPM version. Latest-WPM install/upgrade reads the

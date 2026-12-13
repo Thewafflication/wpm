@@ -275,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix="wpm-repo-verify-") as directory:
     for entries in (
         [entry, entry],
         [None],
-        [dict(entry, version=f"1.0.{number}") for number in range(97)],
+        [dict(entry, version=f"1.0.{number}") for number in range(289)],
     ):
         catalog(entries)
         verify(False)

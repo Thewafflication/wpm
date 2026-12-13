@@ -27,7 +27,7 @@
 
 #define PATH_SIZE 4096
 #define MAX_REPOSITORIES 32
-#define MAX_PACKAGES 96
+#define MAX_PACKAGES 288
 #define MAX_INSTALLED 256
 /* WPM-only catalogs link previous releases, not independent package roots. */
 #define REPO_LINKS_NONE 0
@@ -4641,7 +4641,7 @@ int wpm_repo_install_archive(const char *archive, int offline,
 int wpm_repo_install(const char *package_name, const char *arch,
                      const char *version, int offline, int allow_unsigned) {
     repository repositories[MAX_REPOSITORIES];
-    package_entry entries[MAX_PACKAGES], *selected;
+    package_entry *entries, *selected;
     int rc, ec, result;
     char package[PATH_SIZE], selected_source_path[PATH_SIZE];
     semver parsed;
@@ -4661,7 +4661,15 @@ int wpm_repo_install(const char *package_name, const char *arch,
     int links = !_stricmp(package_name, "wpm")
                     ? (version ? REPO_LINKS_HISTORY : REPO_LINKS_NONE)
                     : REPO_LINKS_GENERAL;
+    entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    if (!entries) {
+        wpm_event_printf(
+            WPM_EVENT_ERROR, "repository.error", "repository", "command",
+            "Error: could not allocate package catalog entries.\n");
+        return 0;
+    }
     if (!load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0)) {
+        free(entries);
         return 0;
     }
     selected = select_candidate(entries, ec, package_name, arch, version, 1);
@@ -4670,19 +4678,24 @@ int wpm_repo_install(const char *package_name, const char *arch,
             WPM_EVENT_ERROR, "repository.error", "repository", "command",
             "Error: package was not found with the requested selectors: %s\n",
             package_name);
+        free(entries);
         return 0;
     }
     char planned[64];
     if (wpm_operation_dependency(selected->name, selected->arch, planned,
                                  sizeof(planned), 1)) {
-        return !strcmp(planned, selected->version) ||
+        int matches = !strcmp(planned, selected->version);
+        free(entries);
+        return matches ||
                dependency_error(package_name,
                                 "earlier operation selects another version");
     }
     if (!obtain(repositories, selected, offline, package, sizeof(package))) {
+        free(entries);
         return 0;
     }
     if (!candidate_matches(package, selected)) {
+        free(entries);
         return 0;
     }
     wpm_event_printf(WPM_EVENT_INFO, "repository.info", "repository", "command",
@@ -4691,6 +4704,7 @@ int wpm_repo_install(const char *package_name, const char *arch,
                      repositories[selected->order].url);
     if (!package_source(repositories[selected->order].url, selected->url,
                         selected_source_path, sizeof(selected_source_path))) {
+        free(entries);
         return 0;
     }
     wpm_operation_set_source(selected_source_path);
@@ -4702,6 +4716,7 @@ int wpm_repo_install(const char *package_name, const char *arch,
                  : wpm_archive_install(package, allow_unsigned);
     wpm_operation_set_source(NULL);
     wpm_archive_set_repository_url(NULL);
+    free(entries);
     return result;
 }
 
@@ -4853,12 +4868,19 @@ static int count_upgrade_candidates(installed_entry *installed,
 
 static int report_available_updates(int offline) {
     repository repositories[MAX_REPOSITORIES];
-    package_entry entries[MAX_PACKAGES];
+    package_entry *entries = calloc(MAX_PACKAGES, sizeof(*entries));
     installed_entry installed[MAX_INSTALLED];
     int rc, ec, ic, count;
+    if (!entries) {
+        wpm_event_printf(
+            WPM_EVENT_ERROR, "repository.error", "repository", "command",
+            "Error: could not allocate package catalog entries.\n");
+        return 0;
+    }
     if (!load_installed(installed, &ic) ||
         !load_entries(repositories, &rc, entries, &ec, offline, 1,
                       REPO_LINKS_GENERAL, 1)) {
+        free(entries);
         return 0;
     }
     count = print_upgrade_plan(installed, ic, entries, ec, NULL);
@@ -4876,6 +4898,7 @@ static int report_available_updates(int offline) {
             "review and apply.\n",
             count, count == 1 ? "identity" : "identities");
     }
+    free(entries);
     return 1;
 }
 
@@ -4883,7 +4906,7 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
                      const char *arch, const char *version, int offline,
                      int allow_unsigned, int assume_yes) {
     repository repositories[MAX_REPOSITORIES];
-    package_entry entries[MAX_PACKAGES];
+    package_entry *entries;
     installed_entry installed[MAX_INSTALLED];
     int rc, ec, ic, failures = 0, processed = 0, progress_current = 0,
                     progress_total;
@@ -4901,8 +4924,16 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
             ? REPO_LINKS_HISTORY
         : only_wpm ? REPO_LINKS_NONE
                    : REPO_LINKS_GENERAL;
+    entries = calloc(MAX_PACKAGES, sizeof(*entries));
+    if (!entries) {
+        wpm_event_printf(
+            WPM_EVENT_ERROR, "repository.error", "repository", "command",
+            "Error: could not allocate package catalog entries.\n");
+        return 0;
+    }
     if (!load_installed(installed, &ic) ||
         !load_entries(repositories, &rc, entries, &ec, offline, 0, links, 0)) {
+        free(entries);
         return 0;
     }
     progress_total =
@@ -4995,6 +5026,7 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
             installed_entry live[MAX_INSTALLED];
             int live_count, already_done = 0;
             if (!load_installed(live, &live_count)) {
+                free(entries);
                 return 0;
             }
             for (int n = 0; n < live_count; n++) {
@@ -5090,7 +5122,9 @@ int wpm_repo_upgrade(const char **package_names, int package_count, int all,
         wpm_event_printf(WPM_EVENT_INFO, "repository.info", "repository",
                          "command",
                          "No installed packages matched the request.\n");
+        free(entries);
         return 0;
     }
+    free(entries);
     return failures == 0;
 }

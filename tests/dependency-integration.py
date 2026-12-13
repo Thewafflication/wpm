@@ -233,7 +233,7 @@ with tempfile.TemporaryDirectory(prefix="wpm-dependencies-") as directory:
             f"chain-{number}",
             dependencies=(f"chain-{number + 1}>=1.0.0",) if number < 64 else (),
         )
-    # Catalogs are bounded to 96 entries; retain only this chain for the case.
+    # Retain only this chain so unrelated catalog entries cannot affect it.
     rows[:] = [row for row in rows if row["name"].startswith("chain-")]
     publish()
     output = run("install", "chain-0", "--offline", "--yes", ok=False)

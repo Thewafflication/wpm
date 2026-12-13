@@ -367,13 +367,13 @@ with tempfile.TemporaryDirectory(prefix="wpm-available-list-") as directory:
                     base,
                     packages=[
                         entry(f"many-{number:03d}", "1.0.0")
-                        for number in range(100)
+                        for number in range(289)
                     ],
                 )
             )
         )
         text = run("list", "--available", succeeds=False)
-        assert "96 matching catalog records" in text and "limited: yes" in text
+        assert "288 matching catalog records" in text and "limited: yes" in text
         source_index.write_text(json.dumps(base))
         run("list", "--available")
     finally:

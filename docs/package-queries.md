@@ -66,7 +66,7 @@ strict query does not change the legacy install resolver's parsing/defaults.
 Missing, unreadable, invalid, or stale catalogs, invalid configuration/links,
 invalid entries, and exhausted bounds yield an explicit partial result and exit
 1. Stale cache entries remain visible and labeled. No matches in a complete
-healthy query returns 0. Bounds remain 32 roots, 96 catalog entries, and 4 MiB per
+healthy query returns 0. Bounds remain 32 roots, 288 catalog entries, and 4 MiB per
 index. No data/cache/trust/log writes, scripts, web retrieval, extraction, or
 archive integrity checks occur. Filesystem/UNC reads use the caller's OS access.
 The result describes present local/cache metadata, not the latest remote state.

@@ -207,7 +207,7 @@ def catalog_case(case, data, rng, baseline, secret):
                 (None, 0, [], "", "../outside.zip", "unsupported")
             )
         elif mutation == 2:
-            catalog["packages"] *= rng.choice((0, 2, 96, 97))
+            catalog["packages"] *= rng.choice((0, 2, 288, 289))
         elif mutation == 3:
             catalog["repositories"] = ["missing", "../outside"]
         elif mutation == 4:
