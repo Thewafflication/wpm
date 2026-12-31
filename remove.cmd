@@ -4,6 +4,14 @@ if defined WPM_ENVIRONMENT_REGISTRY_KEY (
     set "WPM_REGKEY=%WPM_ENVIRONMENT_REGISTRY_KEY%"
 )
 
+rem --keep-data removes the program and the environment entries but leaves the
+rem data root. "wpm remove wpm" needs it: WPM still uses the data root, and this
+rem script itself runs from a staging directory inside it.
+set "WPM_KEEP_DATA="
+if /I "%~1"=="--keep-data" (
+    set "WPM_KEEP_DATA=1"
+    shift
+)
 set "WPM_INSTALL_SCOPE="
 if /I "%~1"=="--user" (
     set "WPM_INSTALL_SCOPE=user"
@@ -49,7 +57,26 @@ if not defined WPM_REGKEY (
     set "WPM_REGKEY=!WPM_REGKEY!\Control\Session Manager\Environment"
 )
 
-if exist "%WPM_INSTALL_DIR%" (
+if defined WPM_KEEP_DATA (
+    rem The user data root lies inside the installation directory by default,
+    rem so only what setup.cmd puts there is deleted.
+    for %%F in (
+        wpm.exe
+        wcrt.dll
+        README.md
+        LICENSE.txt
+        THIRD_PARTY_NOTICES.md
+    ) do (
+        if exist "%WPM_INSTALL_DIR%\%%F" del /f /q "%WPM_INSTALL_DIR%\%%F"
+        if exist "%WPM_INSTALL_DIR%\%%F" (
+            echo Error: could not remove "%WPM_INSTALL_DIR%\%%F"
+            exit /b 1
+        )
+    )
+    if exist "%WPM_INSTALL_DIR%\docs" rmdir /s /q "%WPM_INSTALL_DIR%\docs"
+    rem This fails, as it should, while anything else is in the directory.
+    rmdir "%WPM_INSTALL_DIR%" >nul 2>nul
+) else if exist "%WPM_INSTALL_DIR%" (
     rmdir /s /q "%WPM_INSTALL_DIR%"
     if errorlevel 1 (
         echo Error: could not remove WPM installation directory: ^
@@ -58,7 +85,7 @@ if exist "%WPM_INSTALL_DIR%" (
     )
 )
 
-if exist "%WPM_DATA_DIR%" (
+if not defined WPM_KEEP_DATA if exist "%WPM_DATA_DIR%" (
     rmdir /s /q "%WPM_DATA_DIR%"
     if errorlevel 1 (
         echo Error: could not remove WPM data directory: "%WPM_DATA_DIR%"
@@ -75,6 +102,9 @@ if defined WPM_PATH (
     set "WPM_PATH=!WPM_PATH:;%%WPM%%=!"
     set "WPM_PATH=!WPM_PATH:%%WPM%%;=!"
     set "WPM_PATH=!WPM_PATH:%%WPM%%=!"
+    rem A backslash before the closing quote would hide /f from reg, which would
+    rem then ask for a confirmation that nobody gives. Two mean one.
+    if "!WPM_PATH:~-1!"=="\" set "WPM_PATH=!WPM_PATH!\"
     reg add "%WPM_REGKEY%" /v Path /t REG_EXPAND_SZ /d "!WPM_PATH!" /f >nul
 )
 reg delete "%WPM_REGKEY%" /v WPM /f >nul 2>nul
@@ -82,5 +112,9 @@ if /I "%WPM_INSTALL_SCOPE%"=="user" reg delete "%WPM_REGKEY%" /v WPM_DATA_DIR ^
 /f >nul 2>nul
 
 echo WPM removed from "%WPM_INSTALL_DIR%"
-echo WPM data removed from "%WPM_DATA_DIR%"
+if defined WPM_KEEP_DATA (
+    echo WPM data kept in "%WPM_DATA_DIR%"
+) else (
+    echo WPM data removed from "%WPM_DATA_DIR%"
+)
 exit /b 0

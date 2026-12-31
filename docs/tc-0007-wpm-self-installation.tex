@@ -59,6 +59,8 @@ margin=1in
 		\item Run \texttt{wpm repo list} and verify it initializes the data directories
 		without requiring repository network access.
 		\item Verify the persistent WPM variable and Path entry are created.
+		\item Run \texttt{remove.cmd --keep-data --user} with a data directory inside
+		the installation directory, then run \texttt{setup.cmd --user} again.
 		\item Run \texttt{remove.cmd}.
 		\item Verify the installation and data directories no longer exist.
 	\end{enumerate}
@@ -78,6 +80,8 @@ margin=1in
 		\item The configured environment key contains the installation directory
 		as \texttt{WPM}, a user data root as \texttt{WPM\_DATA\_DIR}, and exactly
 		one \texttt{\%WPM\%} entry in \texttt{Path}.
+		\item \texttt{remove.cmd --keep-data --user} exits 0, removes the program
+		files and the environment entries, and leaves both data directories.
 		\item \texttt{remove.cmd --user} exits 0 and removes the installation and data
 		directories.
 	\end{enumerate}

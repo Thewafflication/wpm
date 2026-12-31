@@ -81,6 +81,12 @@ an explicit override of the default mutable-data directory. They shall also
 use `WPM_ENVIRONMENT_REGISTRY_KEY` as an override of the machine environment
 registry key for automated verification.
 
+**REQ-0007.010**
+With `--keep-data` as its first argument, `remove.cmd` shall remove the program
+files and environment entries but keep the data directory, also when that lies
+inside the installation directory. The removal script of the WPM package shall
+use this mode, because WPM uses the data directory while the script runs.
+
 ## Rationale
 
 ADR-0003 assigns installation and removal behavior to package maintainers and

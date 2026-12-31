@@ -50,11 +50,13 @@ archive only after success. Package-specific scripts determine external removal
 effects. Preview an individual package operation with `--dry-run` or request its
 existing optional `--confirm` plan before changing it.
 
-The distribution's `remove.cmd [--user|--machine]` has a different scope: it
+The distribution's `remove.cmd [--keep-data] [--user|--machine]` has a different scope: it
 recursively deletes the selected installation directory and selected data root,
 including retained archives, configuration, trust, cache/staging, audits, and
 logs inside those roots. This is the existing 1.x default; there is no supported
-`--keep-data` or dry-run option for that script. Confirm the scope and absolute
+dry-run option for that script. With `--keep-data` as its first argument it
+deletes only the program files that `setup.cmd` installed and the environment
+entries. `wpm remove` of the WPM package uses that mode. Confirm the scope and absolute
 `WPM_INSTALL_DIR`/`WPM_DATA_DIR` overrides before invoking it, especially when
 the user data directory lies inside the installation directory. Save required
 state outside both deletion roots first.

@@ -625,7 +625,11 @@ setup.cmd --user bin\x86\Debug\wpm.exe
 remove.cmd --user
 ```
 
-`remove.cmd` recursively removes the selected installation and data directories,
+`remove.cmd --keep-data`, optionally followed by the scope, removes the program
+and its environment entries but leaves the data directory. The WPM package uses
+it, so `wpm remove wpm-<arch>-<version>` leaves WPM's data in place.
+
+Without it, `remove.cmd` recursively removes the selected installation and data directories,
 including retained archives, configuration, trust, audits, and internal logs.
 It updates the selected scope's persistent environment entries; it does not
 run all package removal scripts. Save required state outside both deletion roots

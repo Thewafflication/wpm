@@ -170,7 +170,7 @@ file(
   WRITE
   "${WPM_PACKAGE_STAGING_DIR}/.wpm/remove.cmd"
   "@echo off\n"
-  "call \"%~dp0..\\remove.cmd\"\n"
+  "call \"%~dp0..\\remove.cmd\" --keep-data\n"
   "exit /b %errorlevel%\n"
 )
 

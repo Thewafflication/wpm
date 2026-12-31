@@ -79,8 +79,9 @@ try {
     $env:WPM_DATA_DIR = $dataDir
     $env:WPM_ENVIRONMENT_REGISTRY_KEY = $environmentRegistryKey
     New-Item -Path $environmentRegistryPath -Force | Out-Null
+    # The system Path of a new Windows ends with a backslash, too.
     New-ItemProperty -Path $environmentRegistryPath -Name Path -PropertyType `
-        ExpandString -Value 'C:\Windows' -Force | Out-Null
+        ExpandString -Value 'C:\Windows\' -Force | Out-Null
 
     $results += New-WpmManualStep -Name `
         'Verify native Program Files selection' -Action {
@@ -348,6 +349,37 @@ try {
                 throw "The executable did not initialize $directory"
             }
         }
+    }
+
+    $results += New-WpmManualStep -Name (
+        'Remove WPM with remove.cmd --keep-data and install it again'
+    ) -Action {
+        $nestedData = Join-Path $installDir 'data'
+        $null = New-Item -ItemType Directory -Path $nestedData
+        Set-Content -LiteralPath (Join-Path $nestedData 'keep.txt') -Value 'x'
+        Invoke-CmdScript -Script $removeCmd -Arguments @( `
+                '--keep-data', '--user')
+        foreach ($name in @('wpm.exe', 'wcrt.dll', 'README.md', 'docs')) {
+            if (Test-Path -LiteralPath (Join-Path $installDir $name)) {
+                throw "remove.cmd --keep-data did not remove $name"
+            }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $nestedData 'keep.txt')) `
+                -or -not (Test-Path -LiteralPath $dataDir)) {
+            throw 'remove.cmd --keep-data removed data.'
+        }
+        $environment = Get-WpmTestEnvironment
+        if ($null -ne $environment.WPM -or
+            $environment.Path -ne 'C:\Windows\') {
+            throw 'remove.cmd --keep-data left the environment entries.'
+        }
+        Remove-Item -LiteralPath $nestedData -Recurse -Force
+        Invoke-CmdScript -Script $removeCmd -Arguments @( `
+                '--keep-data', '--user')
+        if (Test-Path -LiteralPath $installDir) {
+            throw 'remove.cmd --keep-data left an empty installation directory.'
+        }
+        Invoke-CmdScript -Script $setupCmd -Arguments @('--user', $WpmExe)
     }
 
     $results += New-WpmManualStep -Name 'Remove WPM with remove.cmd --user' `
